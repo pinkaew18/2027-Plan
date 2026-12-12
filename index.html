@@ -291,11 +291,23 @@
               • <strong>ซิงก์ชีท:</strong> กด <em>"นำเข้า Sheet (CSV)"</em> หรือวางลิงก์ Google Sheet (Publish as CSV) ด้านล่างเพื่อดึงข้อมูล
             </p>
           </div>
-          <div class="flex flex-col sm:flex-row gap-2 shrink-0">
-            <input id="sheetCsvUrlInput" type="url" placeholder="วางลิงก์ Google Sheet CSV URL..." class="px-3 py-2 rounded-xl text-xs bg-white border border-pastel-lemonBorder focus:outline-none focus:ring-2 focus:ring-amber-300 w-full sm:w-64">
-            <button onclick="fetchGoogleSheetCSV()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-pastel-peach hover:brightness-95 text-pastel-peachText border border-pastel-peachBorder cursor-pointer whitespace-nowrap">
-              ดึงข้อมูลจากลิงก์ชีท
-            </button>
+          <div class="flex flex-col gap-2 shrink-0 w-full md:w-auto">
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input id="appsScriptUrlInput" type="url" placeholder="Apps Script Web App URL (.../exec)" onchange="saveAppsScriptConfig()" class="px-3 py-2 rounded-xl text-xs bg-white border border-pastel-lemonBorder focus:outline-none focus:ring-2 focus:ring-amber-300 w-full sm:w-64">
+              <input id="driveFolderIdInput" type="text" placeholder="Drive Folder ID (ไม่บังคับ)" onchange="saveAppsScriptConfig()" class="px-3 py-2 rounded-xl text-xs bg-white border border-pastel-lemonBorder focus:outline-none focus:ring-2 focus:ring-amber-300 w-full sm:w-44">
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="loadFromAppsScriptWebApp(false)" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-pastel-sky hover:brightness-95 text-pastel-skyText border border-pastel-skyBorder cursor-pointer whitespace-nowrap">
+                ดึงจากชีท (/exec)
+              </button>
+              <button type="button" onclick="saveToAppsScriptWebApp()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-pastel-mint hover:brightness-95 text-pastel-mintText border border-pastel-mintBorder cursor-pointer whitespace-nowrap">
+                บันทึกลงชีท (/exec)
+              </button>
+              <input id="sheetCsvUrlInput" type="url" placeholder="หรือวางลิงก์ Google Sheet CSV..." class="px-3 py-1.5 rounded-xl text-xs bg-white border border-pastel-lemonBorder focus:outline-none focus:ring-2 focus:ring-amber-300 w-full sm:w-52">
+              <button type="button" onclick="fetchGoogleSheetCSV()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-pastel-peach hover:brightness-95 text-pastel-peachText border border-pastel-peachBorder cursor-pointer whitespace-nowrap">
+                ดึงจาก CSV URL
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -786,7 +798,7 @@
   <footer class="border-t border-pastel-line bg-white/70 py-4 mt-8 no-print">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-pastel-muted">
       <span>Developing &amp; Innovative Plan 2027</span>
-      <span>ข้อมูลบันทึกลงเบราว์เซอร์อัตโนมัติ • รองรับ 3 ระดับสิทธิ์และส่งออก/นำเข้า CSV</span>
+      <span id="sheetSyncStatusText">ข้อมูลบันทึกลงเบราว์เซอร์อัตโนมัติ • รองรับ 3 ระดับสิทธิ์, Google Sheets (/exec) และ CSV</span>
     </div>
   </footer>
 
@@ -796,14 +808,31 @@
   <script>
     const STORAGE_KEY = 'exec_dashboard_dev_innov_2027_v5';
     const ROLE_STORAGE_KEY = 'exec_dashboard_user_role_2027';
+    const WEBAPP_URL_STORAGE_KEY = 'exec_dashboard_apps_script_url_2027';
+    const DRIVE_FOLDER_STORAGE_KEY = 'exec_dashboard_drive_folder_id_2027';
+    const OWNER_PIN = '2027'; // สามารถเปิดไฟล์แก้รหัสผ่านโหมดเจ้าของได้ตามต้องการ
+
+    function isLockedViewerLink() {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        return (params.get('role') || '').toLowerCase() === 'viewer';
+      } catch (err) {
+        return false;
+      }
+    }
 
     // Supported roles: 'owner' (ทำได้ทุกอย่าง), 'viewer' (ดูได้อย่างเดียว), 'uploader' (อัปโหลดไฟล์ Project Plan อย่างเดียว)
     let currentUserRole = loadUserRole();
+    let appsScriptWebAppUrl = localStorage.getItem(WEBAPP_URL_STORAGE_KEY) || '';
+    let googleDriveFolderId = localStorage.getItem(DRIVE_FOLDER_STORAGE_KEY) || '';
 
     function loadUserRole() {
       try {
+        if (isLockedViewerLink()) {
+          return 'viewer';
+        }
         const params = new URLSearchParams(window.location.search);
-        const urlRole = params.get('role');
+        const urlRole = (params.get('role') || '').toLowerCase();
         if (urlRole === 'viewer' || urlRole === 'uploader' || urlRole === 'owner') {
           localStorage.setItem(ROLE_STORAGE_KEY, urlRole);
           return urlRole;
@@ -819,15 +848,30 @@
     }
 
     function isOwner() {
-      return currentUserRole === 'owner';
+      return !isLockedViewerLink() && currentUserRole === 'owner';
     }
 
     function canUploadProjectFiles() {
-      return currentUserRole === 'owner' || currentUserRole === 'uploader';
+      return !isLockedViewerLink() && (currentUserRole === 'owner' || currentUserRole === 'uploader');
     }
 
     function setUserRole(role) {
+      if (isLockedViewerLink()) {
+        currentUserRole = 'viewer';
+        applyRolePermissions();
+        showToast('ลิงก์นี้ถูกกำหนดเป็นโหมดผู้ชม ไม่สามารถเปลี่ยนสิทธิ์ได้', 'error');
+        return;
+      }
       if (role !== 'owner' && role !== 'viewer' && role !== 'uploader') return;
+
+      if (role === 'owner' && currentUserRole !== 'owner') {
+        const pinInput = window.prompt('กรุณากรอกรหัสผ่านสำหรับโหมด 1. เจ้าของ:');
+        if (pinInput !== OWNER_PIN) {
+          showToast('รหัสผ่านโหมดเจ้าของไม่ถูกต้อง', 'error');
+          return;
+        }
+      }
+
       currentUserRole = role;
       try {
         localStorage.setItem(ROLE_STORAGE_KEY, currentUserRole);
@@ -864,12 +908,21 @@
     }
 
     function applyRolePermissions() {
+      const lockedViewer = isLockedViewerLink();
+      if (lockedViewer) {
+        currentUserRole = 'viewer';
+      }
       const ownerBtn = document.getElementById('roleOwnerBtn');
       const viewerBtn = document.getElementById('roleViewerBtn');
       const uploaderBtn = document.getElementById('roleUploaderBtn');
+      const roleSwitcherBar = ownerBtn ? ownerBtn.parentElement : null;
       const viewerNotice = document.getElementById('viewerRoleNotice');
       const uploaderNotice = document.getElementById('uploaderRoleNotice');
       const editBanner = document.getElementById('editGuideBanner');
+
+      if (roleSwitcherBar) {
+        roleSwitcherBar.classList.toggle('hidden', lockedViewer);
+      }
 
       document.body.classList.remove('role-owner', 'role-viewer', 'role-uploader');
       document.body.classList.add(`role-${currentUserRole}`);
@@ -1923,7 +1976,7 @@
       saveAppState(false);
     }
 
-    function handleProjectFileAttach(projectId, event) {
+    async function handleProjectFileAttach(projectId, event) {
       if (!canUploadProjectFiles()) {
         showToast('สิทธิ์ 2. ผู้ชม ไม่สามารถแนบไฟล์ได้', 'error');
         event.target.value = '';
@@ -1947,6 +2000,34 @@
         proj.status = 'Completed';
       } else if (proj.actualProgress > 0 && proj.status === 'Planned') {
         proj.status = 'In Progress';
+      }
+
+      if (appsScriptWebAppUrl) {
+        for (const f of fileList) {
+          try {
+            const base64Data = await readFileAsBase64Content(f);
+            const resp = await fetch(appsScriptWebAppUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({
+                action: 'uploadAttachment',
+                folderId: googleDriveFolderId,
+                projectId: proj.id,
+                projectName: proj.name,
+                fileName: f.name,
+                mimeType: f.type || 'application/octet-stream',
+                base64Data
+              })
+            });
+            const resultJson = await resp.json();
+            if (resultJson && resultJson.ok && resultJson.url) {
+              const matched = proj.attachedFiles.find((item) => item.name === f.name && !item.url);
+              if (matched) matched.url = resultJson.url;
+            }
+          } catch (driveErr) {
+            console.warn('Google Drive upload warning:', driveErr);
+          }
+        }
       }
 
       saveAppState(false);
@@ -3035,6 +3116,267 @@
       showToast('ส่งออกไฟล์ CSV สำหรับกลับไปอัปเดตในชีทเรียบร้อยแล้ว', 'success');
     }
 
+
+    function readFileAsBase64Content(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const raw = String(reader.result || '');
+          const parts = raw.split(',');
+          resolve(parts.length > 1 ? parts[1] : '');
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function setSyncStatusLabel(msg) {
+      const el = document.getElementById('sheetSyncStatusText');
+      if (el) el.textContent = msg;
+    }
+
+    function syncAppsScriptInputsFromState() {
+      const urlInp = document.getElementById('appsScriptUrlInput');
+      const folderInp = document.getElementById('driveFolderIdInput');
+      if (urlInp) urlInp.value = appsScriptWebAppUrl;
+      if (folderInp) folderInp.value = googleDriveFolderId;
+    }
+
+    function saveAppsScriptConfig() {
+      const urlInp = document.getElementById('appsScriptUrlInput');
+      const folderInp = document.getElementById('driveFolderIdInput');
+      appsScriptWebAppUrl = (urlInp?.value || '').trim();
+      googleDriveFolderId = (folderInp?.value || '').trim();
+      localStorage.setItem(WEBAPP_URL_STORAGE_KEY, appsScriptWebAppUrl);
+      localStorage.setItem(DRIVE_FOLDER_STORAGE_KEY, googleDriveFolderId);
+      showToast('บันทึกการตั้งค่า Google Apps Script (/exec) แล้ว', 'success');
+    }
+
+    function buildAppsScriptSheetsPayload() {
+      return {
+        '01_Problems': appState.problems.map((p, idx) => ({
+          no: idx + 1,
+          id: p.id,
+          category: p.category,
+          detail: p.detail,
+          severity: p.severity,
+          action: p.action
+        })),
+        '02_SWOT': ['S', 'W', 'O', 'T'].flatMap((q) =>
+          (appState.swot[q] || []).map((item, idx) => ({
+            quadrant: q,
+            no: idx + 1,
+            id: item.id,
+            text: item.text
+          }))
+        ),
+        '03_KPI': appState.kpis.map((k) => ({
+          id: k.id,
+          name: k.name,
+          owner: k.owner,
+          actual2026: Number(k.actual2026) || 0,
+          target2027: Number(k.target2027) || 0,
+          actual: Number(k.actual) || 0,
+          unit: k.unit
+        })),
+        '04_Project_Plan': appState.projects.flatMap((p) => {
+          const steps = normalizeActionSteps(p.actionSteps);
+          const filesStr = (p.attachedFiles || []).map((f) => f.name).join(' | ');
+          return steps.map((st, sIdx) => ({
+            project_id: p.id,
+            project_name: p.name,
+            owner: p.owner,
+            status: p.status,
+            step_no: sIdx + 1,
+            action_step: st.text,
+            month: st.month,
+            actual_progress_pct: Number(p.actualProgress) || 0,
+            attached_files: filesStr
+          }));
+        }),
+        '05_Manpower': appState.manpower.map((m) => ({
+          id: m.id,
+          role: m.role,
+          plan2027: Number(m.plan2027) || 0,
+          actual: Number(m.actual) || 0,
+          note: m.note
+        })),
+        '06_Budget_Plan_2027': appState.budget.map((b) => ({
+          id: b.id,
+          category: b.category,
+          budget2027: Number(b.budget2027) || 0,
+          actualHy1: Number(b.actualHy1) || 0,
+          actualHy2: Number(b.actualHy2) || 0
+        })),
+        '07_Asset_Plan_2027': appState.assetPlan2027.map((a) => ({
+          id: a.id,
+          itemName: a.itemName,
+          qty: Number(a.qty) || 0,
+          unitPrice: Number(a.unitPrice) || 0,
+          actualHy1: Number(a.actualHy1) || 0,
+          actualHy2: Number(a.actualHy2) || 0
+        }))
+      };
+    }
+
+    function applyAppsScriptData(sheetMap) {
+      if (!sheetMap || typeof sheetMap !== 'object') return;
+      if (Array.isArray(sheetMap['01_Problems']) && sheetMap['01_Problems'].length) {
+        appState.problems = sheetMap['01_Problems'].map((r, i) => ({
+          id: r.id || ('prob-gs-' + i),
+          category: r.category || '',
+          detail: r.detail || '',
+          severity: ['High', 'Medium', 'Low'].includes(r.severity) ? r.severity : 'Medium',
+          action: r.action || ''
+        }));
+      }
+      if (Array.isArray(sheetMap['02_SWOT']) && sheetMap['02_SWOT'].length) {
+        const grouped = { S: [], W: [], O: [], T: [] };
+        sheetMap['02_SWOT'].forEach((r, i) => {
+          const q = String(r.quadrant || 'S').toUpperCase();
+          if (grouped[q] && String(r.text || '').trim()) {
+            grouped[q].push({ id: r.id || (q.toLowerCase() + '-gs-' + i), text: String(r.text) });
+          }
+        });
+        appState.swot = grouped;
+      }
+      if (Array.isArray(sheetMap['03_KPI']) && sheetMap['03_KPI'].length) {
+        appState.kpis = sheetMap['03_KPI'].map((r, i) => ({
+          id: r.id || ('kpi-gs-' + i),
+          name: r.name || '',
+          owner: r.owner || '',
+          actual2026: Number(r.actual2026) || 0,
+          target2027: Number(r.target2027) || 0,
+          actual: Number(r.actual) || 0,
+          unit: r.unit || '%'
+        }));
+      }
+      if (Array.isArray(sheetMap['04_Project_Plan']) && sheetMap['04_Project_Plan'].length) {
+        const pMap = new Map();
+        sheetMap['04_Project_Plan'].forEach((r, i) => {
+          const pid = String(r.project_id || r.project_name || ('proj-' + i));
+          if (!pMap.has(pid)) {
+            const filesList = String(r.attached_files || '')
+              .split('|')
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .map((name) => ({ name, size: 0 }));
+            pMap.set(pid, {
+              id: pid,
+              name: r.project_name || pid,
+              owner: r.owner || '',
+              status: r.status || 'In Progress',
+              actualProgress: Number(r.actual_progress_pct) || 0,
+              requiredFiles: 6,
+              attachedFiles: filesList,
+              actionSteps: []
+            });
+          }
+          pMap.get(pid).actionSteps.push({
+            text: r.action_step || '',
+            month: r.month || MONTH_OPTIONS_2027[0]
+          });
+        });
+        appState.projects = Array.from(pMap.values()).map((p) => ({
+          ...p,
+          actionSteps: normalizeActionSteps(p.actionSteps)
+        }));
+      }
+      if (Array.isArray(sheetMap['05_Manpower']) && sheetMap['05_Manpower'].length) {
+        appState.manpower = sheetMap['05_Manpower'].map((r, i) => ({
+          id: r.id || ('mp-gs-' + i),
+          role: r.role || '',
+          plan2027: Number(r.plan2027) || 0,
+          actual: Number(r.actual) || 0,
+          note: r.note || ''
+        }));
+      }
+      if (Array.isArray(sheetMap['06_Budget_Plan_2027']) && sheetMap['06_Budget_Plan_2027'].length) {
+        appState.budget = sheetMap['06_Budget_Plan_2027'].map((r, i) => ({
+          id: r.id || ('bud-gs-' + i),
+          category: r.category || '',
+          budget2027: Number(r.budget2027) || 0,
+          actualHy1: Number(r.actualHy1) || 0,
+          actualHy2: Number(r.actualHy2) || 0
+        }));
+      }
+      if (Array.isArray(sheetMap['07_Asset_Plan_2027']) && sheetMap['07_Asset_Plan_2027'].length) {
+        appState.assetPlan2027 = sheetMap['07_Asset_Plan_2027'].map((r, i) => ({
+          id: r.id || ('asset-gs-' + i),
+          itemName: r.itemName || '',
+          qty: Number(r.qty) || 0,
+          unitPrice: Number(r.unitPrice) || 0,
+          actualHy1: Number(r.actualHy1) || 0,
+          actualHy2: Number(r.actualHy2) || 0
+        }));
+      }
+    }
+
+    async function loadFromAppsScriptWebApp(silent = false) {
+      const url = ((document.getElementById('appsScriptUrlInput')?.value) || appsScriptWebAppUrl || '').trim();
+      if (!url) {
+        if (!silent) showToast('กรุณากรอก Google Apps Script Web App URL (/exec) ก่อน', 'info');
+        return;
+      }
+      appsScriptWebAppUrl = url;
+      localStorage.setItem(WEBAPP_URL_STORAGE_KEY, url);
+      setSyncStatusLabel('กำลังดึงข้อมูลจาก Google Sheets...');
+      try {
+        const res = await fetch(url, { method: 'GET' });
+        const json = await res.json();
+        if (json && json.ok && json.data) {
+          applyAppsScriptData(json.data);
+          saveAppState(false);
+          renderAll();
+          setSyncStatusLabel('ซิงก์กับ Google Sheets ล่าสุดเมื่อ ' + new Date().toLocaleTimeString('th-TH'));
+          if (!silent) showToast('ดึงข้อมูลจาก Google Sheets สำเร็จ', 'success');
+        } else {
+          setSyncStatusLabel('ดึงข้อมูลจากชีทไม่สำเร็จ');
+          if (!silent) showToast('ดึงข้อมูลไม่สำเร็จ: ' + ((json && json.error) || 'ตรวจสอบ Web App'), 'error');
+        }
+      } catch (err) {
+        setSyncStatusLabel('เชื่อมต่อ Google Sheets ไม่สำเร็จ');
+        if (!silent) showToast('เกิดข้อผิดพลาดในการเชื่อมต่อ Web App URL', 'error');
+      }
+    }
+
+    async function saveToAppsScriptWebApp() {
+      if (isLockedViewerLink() || currentUserRole === 'viewer') {
+        showToast('โหมดผู้ชมไม่สามารถบันทึกลงชีทได้', 'error');
+        return;
+      }
+      const url = ((document.getElementById('appsScriptUrlInput')?.value) || appsScriptWebAppUrl || '').trim();
+      if (!url) {
+        showToast('กรุณากรอก Google Apps Script Web App URL (/exec) ก่อนบันทึก', 'info');
+        return;
+      }
+      appsScriptWebAppUrl = url;
+      localStorage.setItem(WEBAPP_URL_STORAGE_KEY, url);
+      setSyncStatusLabel('กำลังบันทึกลง Google Sheets...');
+      try {
+        const payload = buildAppsScriptSheetsPayload();
+        const body = currentUserRole === 'uploader'
+          ? { action: 'saveSheet', sheet: '04_Project_Plan', rows: payload['04_Project_Plan'] }
+          : { action: 'saveAll', data: payload };
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(body)
+        });
+        const json = await res.json();
+        if (json && json.ok) {
+          setSyncStatusLabel('บันทึกลง Google Sheets สำเร็จเมื่อ ' + new Date().toLocaleTimeString('th-TH'));
+          showToast('บันทึกลง Google Sheets เรียบร้อยแล้ว', 'success');
+        } else {
+          setSyncStatusLabel('บันทึกลงชีทไม่สำเร็จ');
+          showToast('บันทึกไม่สำเร็จ: ' + ((json && json.error) || 'ตรวจสอบ Web App'), 'error');
+        }
+      } catch (err) {
+        setSyncStatusLabel('ส่งข้อมูลไป Google Sheets ไม่สำเร็จ');
+        showToast('เกิดข้อผิดพลาดระหว่างบันทึกลงชีท', 'error');
+      }
+    }
+
     // =======================================================================
     // INITIAL RENDER
     // =======================================================================
@@ -3053,7 +3395,11 @@
     }
 
     window.addEventListener('DOMContentLoaded', () => {
+      syncAppsScriptInputsFromState();
       renderAll();
+      if (appsScriptWebAppUrl) {
+        loadFromAppsScriptWebApp(true);
+      }
     });
   </script>
 
